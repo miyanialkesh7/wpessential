@@ -1,4 +1,9 @@
 <?php
+/**
+ * Definition table gateway for the WordPress database.
+ *
+ * @package WPEssential\Core
+ */
 
 declare(strict_types=1);
 
@@ -16,10 +21,24 @@ use Throwable;
 use WPEssential\Contracts\DefinitionDeletableTableGatewayInterface;
 use WPEssential\Platform\Database\DatabaseAdapterInterface;
 
+/**
+ * Reads and writes definition rows and dependency edges with prepared queries, always within one scope. Writes run in transactions.
+ */
 final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewayInterface {
 
+	/**
+	 * Definition table names.
+	 *
+	 * @var DefinitionTableNames
+	 */
 	private readonly DefinitionTableNames $tables;
 
+	/**
+	 * Creates the gateway.
+	 *
+	 * @param DatabaseAdapterInterface $database Database adapter.
+	 * @param DefinitionScope          $scope    Network and site the gateway works in.
+	 */
 	public function __construct(
 		private readonly DatabaseAdapterInterface $database,
 		private readonly DefinitionScope $scope,
@@ -27,6 +46,12 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		$this->tables = new DefinitionTableNames( $database );
 	}
 
+	/**
+	 * Finds a definition row by ID, with its dependencies as JSON in _dependencies_json.
+	 *
+	 * @param string $id Definition ID.
+	 * @return array<string, scalar|null>|null The row, or null when unknown.
+	 */
 	public function find( string $id ): ?array {
 		$row = $this->database->getRow(
 			$this->database->prepare(
@@ -40,6 +65,14 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		return $row === null ? null : $this->withDependencies( $row );
 	}
 
+	/**
+	 * Inserts a definition row and its dependency edges in one transaction.
+	 *
+	 * @param array<string, scalar|null> $row          Row to insert.
+	 * @param list<string>               $dependencies IDs the definition depends on.
+	 * @return void
+	 * @throws RuntimeException When the transaction fails; it is rolled back first.
+	 */
 	public function insert( array $row, array $dependencies ): void {
 		$this->database->beginTransaction();
 		try {
@@ -72,6 +105,16 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		}
 	}
 
+	/**
+	 * Updates a definition row and its dependency edges in one transaction, only if the stored revision is still the one the caller saw.
+	 *
+	 * @param string                     $id               Definition ID.
+	 * @param int                        $expectedRevision Revision the caller read.
+	 * @param array<string, scalar|null> $row              New row.
+	 * @param list<string>               $dependencies     IDs the definition depends on.
+	 * @return bool True when the row was updated, false when the revision had moved on.
+	 * @throws RuntimeException When the transaction fails; it is rolled back first.
+	 */
 	public function updateIfCurrentRevision( string $id, int $expectedRevision, array $row, array $dependencies ): bool {
 		$this->database->beginTransaction();
 		try {
@@ -107,6 +150,14 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		}
 	}
 
+	/**
+	 * Removes a definition row and its dependency edges in one transaction, only if the stored revision is still the one the caller saw.
+	 *
+	 * @param string $id               Definition ID.
+	 * @param int    $expectedRevision Revision the caller read.
+	 * @return bool True when the row was removed, false when the revision had moved on.
+	 * @throws RuntimeException When the transaction fails; it is rolled back first.
+	 */
 	public function deleteIfCurrentRevision( string $id, int $expectedRevision ): bool {
 		$this->database->beginTransaction();
 		try {
@@ -132,6 +183,12 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		}
 	}
 
+	/**
+	 * Lists the rows of one definition type.
+	 *
+	 * @param string $type Definition type.
+	 * @return list<array<string, scalar|null>> The rows.
+	 */
 	public function findByType( string $type ): array {
 		$rows = $this->database->getResults(
 			$this->database->prepare(
@@ -145,6 +202,12 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		return array_map( $this->withDependencies( ... ), $rows );
 	}
 
+	/**
+	 * Lists the rows that depend on a definition.
+	 *
+	 * @param string $id ID of the definition others depend on.
+	 * @return list<array<string, scalar|null>> The rows.
+	 */
 	public function findDependents( string $id ): array {
 		$rows = $this->database->getResults(
 			$this->database->prepare(
@@ -158,7 +221,13 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		return array_map( $this->withDependencies( ... ), $rows );
 	}
 
-	/** @param array<string, mixed> $row @return array<string, scalar|null> */
+	/**
+	 * Adds the definition's dependency IDs to a row as JSON in _dependencies_json.
+	 *
+	 * @param array<string, mixed> $row Definition row.
+	 * @return array<string, scalar|null> The row with its dependencies.
+	 * @throws RuntimeException When the dependencies cannot be encoded.
+	 */
 	private function withDependencies( array $row ): array {
 		$id             = (string) ( $row['id'] ?? '' );
 		$dependencyRows = $this->database->getResults(
@@ -177,11 +246,21 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 			throw new RuntimeException( 'Unable to encode persisted definition dependency projection.', 0, $exception );
 		}
 
-		/** @var array<string, scalar|null> $row */
+		/**
+		 * The row now carries its dependency projection.
+		 *
+		 * @var array<string, scalar|null> $row
+		 */
 		return $row;
 	}
 
-	/** @param list<string> $dependencies */
+	/**
+	 * Replaces the dependency edges of a definition.
+	 *
+	 * @param string       $definitionId Definition ID.
+	 * @param list<string> $dependencies IDs the definition depends on.
+	 * @return void
+	 */
 	private function replaceDependencies( string $definitionId, array $dependencies ): void {
 		$this->database->query(
 			$this->database->prepare(
@@ -207,6 +286,11 @@ final class WpdbDefinitionTableGateway implements DefinitionDeletableTableGatewa
 		}
 	}
 
+	/**
+	 * Rolls back the transaction without hiding the original error.
+	 *
+	 * @return void
+	 */
 	private function safeRollback(): void {
 		try {
 			$this->database->rollBack();

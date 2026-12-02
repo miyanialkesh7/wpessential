@@ -1,4 +1,9 @@
 <?php
+/**
+ * Migration that creates the durable definition tables.
+ *
+ * @package WPEssential\Core
+ */
 
 declare(strict_types=1);
 
@@ -15,30 +20,69 @@ use WPEssential\Contracts\MigrationInterface;
 use WPEssential\Platform\Database\DatabaseAdapterInterface;
 use WPEssential\Platform\Definitions\DefinitionTableNames;
 
+/**
+ * Creates the definitions and definition dependencies tables, if they do not exist.
+ */
 final class CreateDefinitionTablesMigration implements MigrationInterface {
 
+	/**
+	 * Definition table names.
+	 *
+	 * @var DefinitionTableNames
+	 */
 	private readonly DefinitionTableNames $tables;
 
+	/**
+	 * Creates the migration.
+	 *
+	 * @param DatabaseAdapterInterface $database Database adapter.
+	 */
 	public function __construct( private readonly DatabaseAdapterInterface $database ) {
 		$this->tables = new DefinitionTableNames( $database );
 	}
 
+	/**
+	 * Returns the migration ID.
+	 *
+	 * @return string The ID.
+	 */
 	public function id(): string {
 		return '007.create-definition-persistence';
 	}
 
+	/**
+	 * Returns the order this migration runs in.
+	 *
+	 * @return int The sequence number.
+	 */
 	public function sequence(): int {
 		return 70;
 	}
 
+	/**
+	 * Tells whether the migration removes data.
+	 *
+	 * @return bool Always false; it only creates tables.
+	 */
 	public function isDestructive(): bool {
 		return false;
 	}
 
+	/**
+	 * Returns the recovery plan for a failed run.
+	 *
+	 * @return string|null Null, because creating tables needs no recovery.
+	 */
 	public function recoveryPlan(): ?string {
 		return null;
 	}
 
+	/**
+	 * Creates the definitions and dependencies tables.
+	 *
+	 * @return void
+	 * @throws RuntimeException When a table cannot be created.
+	 */
 	public function apply(): void {
 		$charset    = trim( $this->database->charsetCollate() );
 		$charsetSql = $charset === '' ? '' : ' ' . $charset;

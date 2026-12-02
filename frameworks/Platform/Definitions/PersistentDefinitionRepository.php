@@ -1,4 +1,9 @@
 <?php
+/**
+ * Definition repository that stores definitions through a table gateway.
+ *
+ * @package WPEssential\Core
+ */
 
 declare(strict_types=1);
 
@@ -17,8 +22,17 @@ use WPEssential\Contracts\DefinitionDeletableRepositoryInterface;
 use WPEssential\Contracts\DefinitionDeletableTableGatewayInterface;
 use WPEssential\Contracts\DefinitionTableGatewayInterface;
 
+/**
+ * Saves and reads definitions as rows, checking revisions so concurrent writes cannot overwrite each other.
+ */
 final class PersistentDefinitionRepository implements DefinitionCreateOnlyRepositoryInterface, DefinitionDeletableRepositoryInterface {
 
+	/**
+	 * Creates the repository.
+	 *
+	 * @param DefinitionTableGatewayInterface $gateway Table gateway.
+	 * @param DefinitionRowCodec              $codec   Converts definitions to and from rows.
+	 */
 	public function __construct(
 		private readonly DefinitionTableGatewayInterface $gateway,
 		private readonly DefinitionRowCodec $codec = new DefinitionRowCodec(),
@@ -26,9 +40,11 @@ final class PersistentDefinitionRepository implements DefinitionCreateOnlyReposi
 	}
 
 	/**
-	 * Atomic create-only: delegate directly to the transactional gateway
-	 * INSERT and its physical (scope,id) / (scope,type,slug) unique keys.
-	 * Never read then save, upsert or convert an insertion conflict to update.
+	 * Atomic create-only: delegate directly to the transactional gateway INSERT and its physical (scope,id) / (scope,type,slug) unique keys. Never read then save, upsert or convert an insertion conflict to update.
+	 *
+	 * @param Definition $definition The definition, at revision 1.
+	 * @return void
+	 * @throws RuntimeException When the revision is not 1.
 	 */
 	public function create( Definition $definition ): void {
 		if ( $definition->revision !== 1 ) {
@@ -39,6 +55,13 @@ final class PersistentDefinitionRepository implements DefinitionCreateOnlyReposi
 		$this->gateway->insert( $row, $definition->dependencies );
 	}
 
+	/**
+	 * Saves a definition: inserts a new one at revision 1, or updates an existing one if its revision advances and nobody else changed it meanwhile.
+	 *
+	 * @param Definition $definition The definition.
+	 * @return void
+	 * @throws RuntimeException When a new definition is not at revision 1, the revision does not advance, or the stored revision changed concurrently.
+	 */
 	public function save( Definition $definition ): void {
 		$row         = $this->codec->encode( $definition );
 		$existingRow = $this->gateway->find( $definition->id );
@@ -66,6 +89,14 @@ final class PersistentDefinitionRepository implements DefinitionCreateOnlyReposi
 		}
 	}
 
+	/**
+	 * Deletes a definition if it is still at the revision the caller saw.
+	 *
+	 * @param string $id               Definition ID.
+	 * @param int    $expectedRevision Revision the caller read.
+	 * @return bool False when the definition is gone or its revision moved on.
+	 * @throws RuntimeException When the table gateway does not support deleting.
+	 */
 	public function deleteIfCurrentRevision( string $id, int $expectedRevision ): bool {
 		if ( ! $this->gateway instanceof DefinitionDeletableTableGatewayInterface ) {
 			throw new RuntimeException( 'This definition store does not support deleting definitions.' );
@@ -74,20 +105,44 @@ final class PersistentDefinitionRepository implements DefinitionCreateOnlyReposi
 		return $this->gateway->deleteIfCurrentRevision( $id, $expectedRevision );
 	}
 
+	/**
+	 * Finds a definition by ID.
+	 *
+	 * @param string $id Definition ID.
+	 * @return Definition|null The definition, or null when unknown.
+	 */
 	public function get( string $id ): ?Definition {
 		$row = $this->gateway->find( $id );
 		return $row === null ? null : $this->decodeGatewayRow( $row );
 	}
 
+	/**
+	 * Lists the definitions of one type.
+	 *
+	 * @param string $type Definition type.
+	 * @return list<Definition> The definitions.
+	 */
 	public function byType( string $type ): array {
 		return array_map( $this->decodeGatewayRow( ... ), $this->gateway->findByType( $type ) );
 	}
 
+	/**
+	 * Lists the definitions that depend on another one.
+	 *
+	 * @param string $id ID of the definition others depend on.
+	 * @return list<Definition> The dependents.
+	 */
 	public function dependentsOf( string $id ): array {
 		return array_map( $this->decodeGatewayRow( ... ), $this->gateway->findDependents( $id ) );
 	}
 
-	/** @param array<string, scalar|null> $row */
+	/**
+	 * Decodes a gateway row into a definition, reading its dependencies from _dependencies_json.
+	 *
+	 * @param array<string, scalar|null> $row Gateway row.
+	 * @return Definition The definition.
+	 * @throws RuntimeException When the dependency data is invalid.
+	 */
 	private function decodeGatewayRow( array $row ): Definition {
 		$dependenciesJson = $row['_dependencies_json'] ?? '[]';
 		unset( $row['_dependencies_json'] );
