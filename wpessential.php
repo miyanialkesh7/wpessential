@@ -43,38 +43,51 @@ if ( ! defined( 'WPE_DEBUG' ) ) {
 	define( 'WPE_DEBUG', false );
 }
 
-$wpessential_compatibility_notice = static function ( string $message ): void {
+/**
+ * Queues an admin notice that explains why the plugin did not start.
+ *
+ * The text is looked up when the notice prints, not when this file loads, because
+ * translations cannot be loaded this early.
+ *
+ * @param string $reason One of: php, wordpress, autoload.
+ */
+$wpessential_compatibility_notice = static function ( string $reason ): void {
 	if ( ! function_exists( 'add_action' ) ) {
 		return;
 	}
 
 	add_action(
 		'admin_notices',
-		static function () use ( $message ): void {
+		static function () use ( $reason ): void {
+			$messages = array(
+				'php'       => __( 'WPEssential requires PHP 8.2 or newer.', 'wpessential' ),
+				'wordpress' => __( 'WPEssential requires WordPress 6.9 or newer.', 'wpessential' ),
+				'autoload'  => __( 'WPEssential could not load its Composer autoloader. Reinstall the plugin package.', 'wpessential' ),
+			);
 			printf(
 				'<div class="notice notice-error"><p>%s</p></div>',
-				esc_html( $message )
+				esc_html( $messages[ $reason ] ?? '' )
 			);
 		}
 	);
 };
 
 if ( PHP_VERSION_ID < 80200 ) {
-	$wpessential_compatibility_notice( 'WPEssential requires PHP 8.2 or newer.' );
+	$wpessential_compatibility_notice( 'php' );
 	return;
 }
 
 if ( function_exists( 'get_bloginfo' ) ) {
 	$wpessential_wordpress_version = (string) get_bloginfo( 'version' );
 	if ( $wpessential_wordpress_version !== '' && version_compare( $wpessential_wordpress_version, '6.9', '<' ) ) {
-		$wpessential_compatibility_notice( 'WPEssential requires WordPress 6.9 or newer.' );
+		$wpessential_compatibility_notice( 'wordpress' );
 		return;
 	}
 }
 
 $wpessential_autoload = __DIR__ . '/vendor/autoload.php';
 if ( ! is_readable( $wpessential_autoload ) ) {
-	$wpessential_compatibility_notice( 'WPEssential could not load its Composer autoloader. Reinstall the plugin package.' );
+	$wpessential_compatibility_notice( 'autoload' );
 	return;
 }
 
